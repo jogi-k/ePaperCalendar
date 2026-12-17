@@ -38,6 +38,8 @@ INK = 0
 GRID = 200
 SHADE = 242
 STRIP_FILL = 225
+# For color ePaper displays (INKPLATE 13SPECTRA supports 6 colors)
+RED = (255, 0, 0)
 
 _FONT_DIRS = [
     "/usr/share/fonts/truetype/dejavu",
@@ -220,9 +222,9 @@ def draw_cell_text(draw, x0, y0, x1, y1, events, font_size, center=False):
                 return
             if center:
                 lw = draw.textlength(line, font=font)
-                draw.text((x0 + (x1 - x0 - lw) / 2, y), line, font=font, fill=INK)
+                draw.text((x0 + (x1 - x0 - lw) / 2, y), line, font=font, fill=(INK, INK, INK))
             else:
-                draw.text((x0 + pad, y), line, font=font, fill=INK)
+                draw.text((x0 + pad, y), line, font=font, fill=(INK, INK, INK))
             y += line_h
         y += 3
 
@@ -321,14 +323,15 @@ def draw_strip(img, draw, x1, y0, y1, text, font_size):
     line_h = text_height(draw, font) + 2
     strip_w = len(lines) * line_h + 8
     x0 = x1 - strip_w
-    draw.rectangle([x0, y0, x1, y1], fill=STRIP_FILL, outline=INK, width=2)
+    draw.rectangle([x0, y0, x1, y1], fill=(STRIP_FILL, STRIP_FILL, STRIP_FILL), outline=(INK, INK, INK), width=2)
 
     rotated = []
     for line in lines:
         tw = draw.textlength(line, font=font)
         th = text_height(draw, font)
-        tmp = Image.new("L", (int(tw) + 4, th + 4), STRIP_FILL)
-        ImageDraw.Draw(tmp).text((2, 2), line, font=font, fill=INK)
+        # Create RGB temp image for strip text
+        tmp = Image.new("RGB", (int(tw) + 4, th + 4), (STRIP_FILL, STRIP_FILL, STRIP_FILL))
+        ImageDraw.Draw(tmp).text((2, 2), line, font=font, fill=(INK, INK, INK))
         rotated.append(tmp.rotate(-90, expand=True))  # clockwise: reads top to bottom
     total_w = sum(t.width for t in rotated) + 2 * (len(rotated) - 1)
     x = (x0 + x1) // 2 - total_w // 2
@@ -351,7 +354,8 @@ def strip_reserve(strips, col, d_idx, max_strip_w):
 def render_month(events, year, month, width=1600, height=1200, tz=None):
     """Render one month page and return it as a PNG BytesIO."""
     tz = tz or ZoneInfo("Europe/Zurich")
-    img = Image.new("L", (width, height), PAPER)
+    # Use RGB mode for color support (INKPLATE 13SPECTRA supports color)
+    img = Image.new("RGB", (width, height), (PAPER, PAPER, PAPER))
     draw = ImageDraw.Draw(img)
 
     days = month_days(year, month)
@@ -377,7 +381,7 @@ def render_month(events, year, month, width=1600, height=1200, tz=None):
     f_date = load_font(max(10, int(row_h * 0.6)))
     f_event = max(9, int(row_h * 0.58))  # font size; draw_cell_text loads and shrinks it per cell
     f_strip = max(9, int(row_h * 0.5))
-    probe = ImageDraw.Draw(Image.new("L", (8, 8)))
+    probe = ImageDraw.Draw(Image.new("RGB", (8, 8), (255, 255, 255)))
     max_strip_w = max(14, 2 * (text_height(probe, load_font(f_strip)) + 2) + 8)  # widest strip: two lines
 
     first = days[0]
@@ -387,36 +391,51 @@ def render_month(events, year, month, width=1600, height=1200, tz=None):
     for idx, day in enumerate(days):
         if day.weekday() >= 5:
             y0 = grid_top + idx * row_h
-            draw.rectangle([margin, y0, width - margin, y0 + row_h], fill=SHADE)
+            draw.rectangle([margin, y0, width - margin, y0 + row_h], fill=(SHADE, SHADE, SHADE))
 
     # month name
     title = f"{MONTH_NAMES_DE[month - 1]} {year}"
     tw = draw.textlength(title, font=f_month)
     draw.text(
         ((width - tw) / 2, margin + (header_h - text_height(draw, f_month)) / 2),
-        title, font=f_month, fill=INK,
+        title, font=f_month, fill=(INK, INK, INK),
     )
 
     # column headers
-    headers = ["Datum"] + COLUMNS
+    headers = ["Dat."] + COLUMNS
     spans = [(margin, margin + date_col_w)] + list(zip(col_edges, col_edges[1:]))
     for name, (x0, x1) in zip(headers, spans):
         nw = draw.textlength(name, font=f_col)
         draw.text(
             ((x0 + x1 - nw) / 2, grid_top - colheader_h + (colheader_h - text_height(draw, f_col)) / 2),
-            name, font=f_col, fill=INK,
+            name, font=f_col, fill=(INK, INK, INK),
         )
 
+    # Find today's index for red grid lines
+    today_idx = None
+    if today in days:
+        today_idx = days.index(today)
+    
     # grid lines
     xs = [margin, margin + date_col_w] + col_edges[1:]
     for x in xs:
         edge = x in (margin, width - margin)
-        draw.line([(x, grid_top - colheader_h), (x, grid_bottom)], fill=INK if edge else GRID, width=2 if edge else 1)
-    draw.line([(margin, grid_top - colheader_h), (width - margin, grid_top - colheader_h)], fill=GRID)
+        fill_color = (INK, INK, INK) if edge else (GRID, GRID, GRID)
+        draw.line([(x, grid_top - colheader_h), (x, grid_bottom)], fill=fill_color, width=2 if edge else 1)
+    draw.line([(margin, grid_top - colheader_h), (width - margin, grid_top - colheader_h)], fill=(GRID, GRID, GRID))
     for idx in range(n_days + 1):
         y = grid_top + idx * row_h
         edge = idx in (0, n_days)
-        draw.line([(margin, y), (width - margin, y)], fill=INK if edge else GRID, width=2 if edge else 1)
+        # Use red for lines bordering today's row
+        if today_idx is not None and idx == today_idx:
+            fill_color = RED
+        elif today_idx is not None and idx == today_idx + 1:
+            fill_color = RED
+        elif edge:
+            fill_color = (INK, INK, INK)
+        else:
+            fill_color = (GRID, GRID, GRID)
+        draw.line([(margin, y), (width - margin, y)], fill=fill_color, width=2 if edge else 1)
 
     # multi-day strips (right border of the column, stacked leftwards on overlap)
     levels = {col: [[]] for col in COLUMNS}
@@ -453,7 +472,7 @@ def render_month(events, year, month, width=1600, height=1200, tz=None):
         reserve = strip_reserve(strips, COLUMNS[i + 1], d_idx, max_strip_w)
         if reserve:
             tx1 = min(tx1, x1 - reserve)
-        fill = SHADE if days[d_idx].weekday() >= 5 else PAPER
+        fill = (SHADE, SHADE, SHADE) if days[d_idx].weekday() >= 5 else (PAPER, PAPER, PAPER)
         draw.rectangle([x0 + 1, y0 + 1, x1 - 1, y1 - 1], fill=fill)
         draw_cell_text(draw, tx0, y0, tx1, y1, [event], f_event, center=True)
 
@@ -478,13 +497,7 @@ def render_month(events, year, month, width=1600, height=1200, tz=None):
         label = f"{WEEKDAYS_DE[day.weekday()]}, {day.day}"
         x0 = margin + 8
         ty = y0 + (row_h - text_height(draw, f_date)) / 2
-        if day == today:
-            tw = draw.textlength(label, font=f_date)
-            th = text_height(draw, f_date)
-            draw.rectangle([x0 - 4, ty - 2, x0 + tw + 4, ty + th + 2], fill=INK)
-            draw.text((x0, ty), label, font=f_date, fill=PAPER)
-        else:
-            draw.text((x0, ty), label, font=f_date, fill=INK)
+        draw.text((x0, ty), label, font=f_date, fill=(INK, INK, INK))
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")
